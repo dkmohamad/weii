@@ -21,7 +21,7 @@ import sys
 import time
 
 from weii.board import Board, BoardNotFound
-from weii.types import WeighResult
+from weii.types import ReadingUnstable, WeighResult
 
 
 TERSE = False
@@ -38,6 +38,7 @@ def measure_weight(
     disconnect_address: str,
     command: str,
     terse: bool,
+    max_iqr: float = 0.5,
     fake: bool = False,
 ) -> WeighResult:
     """Perform one weight measurement."""
@@ -48,7 +49,7 @@ def measure_weight(
 
     if fake:
         result = WeighResult(
-            weight=85.2 + adjust, cop=(0.0, 0.0), samples=WeighResult.SAMPLES
+            weight=85.2 + adjust, cop=(0.0, 0.0), samples=200
         )
     else:
         debug("Waiting for balance board...")
@@ -63,13 +64,20 @@ def measure_weight(
 
         with board:
             debug("\aMeasurement started, please wait...")
-            result = board.weigh_sync(threshold=minlimit, adjust=adjust)
+            try:
+                result = board.weigh_sync(
+                    threshold=minlimit, adjust=adjust, max_iqr=max_iqr
+                )
+            except ReadingUnstable as e:
+                sys.exit(f"ERROR: {e}")
 
     if terse:
         debug(f"{result.weight:.1f}", force=True)
     else:
         x, y = result.cop
-        debug(f"\aDone, weight: {result.weight:.1f} kg, CoP: ({x:+.3f}, {y:+.3f}).")
+        debug(
+            f"\aDone, weight: {result.weight:.1f} kg, CoP: ({x:+.3f}, {y:+.3f}), IQR: {result.iqr:.2f} kg."
+        )
 
     if disconnect_address:
         debug("Disconnecting...")
@@ -127,6 +135,12 @@ def cli() -> None:
         help="only print the final weight",
     )
     parser.add_argument(
+        "--max-iqr",
+        help="maximum IQR (interquartile range) in kg for readings to be considered settled",
+        type=float,
+        default=0.5,
+    )
+    parser.add_argument(
         "--fake",
         action="store_true",
         help="use fake data instead of a real board (for testing)",
@@ -144,6 +158,7 @@ def cli() -> None:
         args.disconnect_when_done,
         command=args.command,
         terse=args.weight_only,
+        max_iqr=args.max_iqr,
         fake=args.fake,
     )
 

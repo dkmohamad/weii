@@ -9,6 +9,7 @@ __all__ = [
     "BoardReader",
     "BoardReading",
     "ButtonPress",
+    "ReadingUnstable",
     "SensorReading",
     "WeighResult",
 ]
@@ -43,11 +44,10 @@ class BoardReading:
 class WeighResult:
     """Summary of a weighing session."""
 
-    SAMPLES = 200
-
     weight: float  # median kg
     cop: tuple[float, float]  # median (x, y) normalised to [-1, 1]
     samples: int  # number of readings collected
+    iqr: float = 0.0  # interquartile range of weight readings (kg)
 
 
 # ---------------------------------------------------------------------------
@@ -57,6 +57,10 @@ class WeighResult:
 
 class ButtonPress(Exception):
     """Raised when the user presses the board button (BTN_A)."""
+
+
+class ReadingUnstable(Exception):
+    """Raised when the measurement does not settle within bounds."""
 
 
 class BoardNotFound(Exception):

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import statistics
 import time
+from collections import deque
 from collections.abc import AsyncIterator, Iterator
 
 import evdev
@@ -12,6 +13,7 @@ from weii.types import (
     BoardNotFound,
     BoardReading,
     ButtonPress,
+    ReadingUnstable,
     SensorReading,
     WeighResult,
 )
@@ -134,41 +136,62 @@ class Board:
 
     async def weigh(
         self,
-        samples: int = WeighResult.SAMPLES,
+        samples: int = 200,
         threshold: float = 20.0,
         adjust: float = 0.0,
+        max_iqr: float = 0.5,
+        max_reads: int | None = None,
     ) -> WeighResult:
-        """Run a single weighing session.
+        """Run a single weighing session with IQR-based settling.
 
-        Collects up to :attr:`WeighResult.SAMPLES` readings once the total
-        weight exceeds *threshold* kg.  Stops early if the user steps off
-        or presses the button.  Returns a :class:`WeighResult` with median
-        weight and CoP.
+        Collects readings into a sliding window of size *samples* once the
+        total weight exceeds *threshold* kg.  Keeps streaming until the IQR
+        of the window drops to *max_iqr* or below.
+
+        Raises :class:`ReadingUnstable` if the user steps off, presses the
+        button before settling, or *max_reads* is exceeded without settling.
         """
-        weights: list[float] = []
-        cop_x: list[float] = []
-        cop_y: list[float] = []
-        try:
-            async for reading in self.stream():
-                if not weights and reading.total_weight < threshold:
-                    continue
-                weights.append(reading.total_weight)
-                cop_x.append(reading.cop[0])
-                cop_y.append(reading.cop[1])
-                if len(weights) > samples:
-                    break
-                if weights and reading.total_weight < threshold:
-                    break
-        except ButtonPress:
-            pass
+        if max_reads is None:
+            max_reads = samples * 5
 
-        if not weights:
-            return WeighResult(weight=0.0, cop=(0.0, 0.0), samples=0)
+        buf: deque[BoardReading] = deque(maxlen=samples)
+        total_reads = 0
+        iqr = 0.0
+
+        try:
+            while True:
+                reading = await self.read()
+                if not buf and reading.total_weight < threshold:
+                    continue
+                if buf and reading.total_weight < threshold:
+                    raise ReadingUnstable("Stepped off before reading settled")
+                buf.append(reading)
+                total_reads += 1
+                if len(buf) >= samples:
+                    weights = [r.total_weight for r in buf]
+                    q1, _, q3 = statistics.quantiles(weights, n=4)
+                    iqr = q3 - q1
+                    if iqr <= max_iqr:
+                        break
+                    if total_reads >= max_reads:
+                        raise ReadingUnstable(
+                            f"Reading did not settle after {max_reads} samples (IQR={iqr:.2f} kg)"
+                        )
+        except ButtonPress:
+            raise ReadingUnstable("Button pressed before reading settled")
+
+        if not buf:
+            raise ReadingUnstable("No readings collected")
+
+        weights = [r.total_weight for r in buf]
+        cop_x = [r.cop[0] for r in buf]
+        cop_y = [r.cop[1] for r in buf]
 
         return WeighResult(
             weight=statistics.median(weights) + adjust,
             cop=(statistics.median(cop_x), statistics.median(cop_y)),
-            samples=len(weights),
+            samples=len(buf),
+            iqr=iqr,
         )
 
     # -- Sync wrappers ------------------------------------------------------
@@ -191,11 +214,19 @@ class Board:
 
     def weigh_sync(
         self,
-        samples: int = WeighResult.SAMPLES,
+        samples: int = 200,
         threshold: float = 20.0,
         adjust: float = 0.0,
+        max_iqr: float = 0.5,
+        max_reads: int | None = None,
     ) -> WeighResult:
         """Synchronous wrapper around :meth:`weigh`."""
         return asyncio.get_event_loop().run_until_complete(
-            self.weigh(samples=samples, threshold=threshold, adjust=adjust)
+            self.weigh(
+                samples=samples,
+                threshold=threshold,
+                adjust=adjust,
+                max_iqr=max_iqr,
+                max_reads=max_reads,
+            )
         )

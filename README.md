@@ -67,6 +67,12 @@ weii --weight-only
 weii --minlimit 15
 ```
 
+**Set IQR settling threshold** — only accept a measurement when the interquartile range of the last 200 readings is within the given value (default 0.5 kg). Lower values require more stable readings:
+
+```bash
+weii --max-iqr 0.3
+```
+
 **Use fake data for testing** — no board required:
 
 ```bash
@@ -82,12 +88,28 @@ from weii import Board
 
 with Board.discover() as board:
     # Single weighing session (synchronous)
-    weight = board.weigh_sync()
-    print(f"Weight: {weight:.1f} kg")
+    result = board.weigh_sync()
+    print(f"Weight: {result.weight:.1f} kg, IQR: {result.iqr:.2f} kg")
+
+    # Tighter settling requirement
+    result = board.weigh_sync(max_iqr=0.2)
 
     # Stream individual readings (synchronous)
     for reading in board.stream_sync():
         print(f"Weight: {reading.total_weight:.1f} kg, CoP: {reading.cop}")
+```
+
+`weigh()` / `weigh_sync()` collect readings into a sliding window and wait until the interquartile range (IQR) drops below `max_iqr` (default 0.5 kg). If the user steps off, presses the button, or the reading doesn't settle within `max_reads` samples, a `ReadingUnstable` exception is raised:
+
+```python
+from weii import Board
+from weii.types import ReadingUnstable
+
+with Board.discover() as board:
+    try:
+        result = board.weigh_sync(max_iqr=0.1)
+    except ReadingUnstable as e:
+        print(f"Could not get stable reading: {e}")
 ```
 
 Async usage:
