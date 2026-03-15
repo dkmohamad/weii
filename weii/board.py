@@ -8,7 +8,13 @@ from collections.abc import AsyncIterator, Iterator
 import evdev
 from evdev import ecodes
 
-from weii.types import BoardNotFound, BoardReading, ButtonPress, SensorReading
+from weii.types import (
+    BoardNotFound,
+    BoardReading,
+    ButtonPress,
+    SensorReading,
+    WeighResult,
+)
 
 __all__ = ["Board"]
 
@@ -127,31 +133,43 @@ class Board:
             return
 
     async def weigh(
-        self, samples: int = 200, threshold: float = 20.0, adjust: float = 0.0
-    ) -> float:
-        """Run a single weighing session and return the median weight (kg).
+        self,
+        samples: int = WeighResult.SAMPLES,
+        threshold: float = 20.0,
+        adjust: float = 0.0,
+    ) -> WeighResult:
+        """Run a single weighing session.
 
-        Collects up to *samples* readings once the total weight exceeds
-        *threshold* kg.  Stops early if the user steps off or presses the
-        button.
+        Collects up to :attr:`WeighResult.SAMPLES` readings once the total
+        weight exceeds *threshold* kg.  Stops early if the user steps off
+        or presses the button.  Returns a :class:`WeighResult` with median
+        weight and CoP.
         """
-        data: list[float] = []
+        weights: list[float] = []
+        cop_x: list[float] = []
+        cop_y: list[float] = []
         try:
             async for reading in self.stream():
-                if not data and reading.total_weight < threshold:
+                if not weights and reading.total_weight < threshold:
                     continue
-                data.append(reading.total_weight)
-                if len(data) > samples:
+                weights.append(reading.total_weight)
+                cop_x.append(reading.cop[0])
+                cop_y.append(reading.cop[1])
+                if len(weights) > samples:
                     break
-                if data and reading.total_weight < threshold:
+                if weights and reading.total_weight < threshold:
                     break
         except ButtonPress:
             pass
 
-        if not data:
-            return 0.0
+        if not weights:
+            return WeighResult(weight=0.0, cop=(0.0, 0.0), samples=0)
 
-        return statistics.median(data) + adjust
+        return WeighResult(
+            weight=statistics.median(weights) + adjust,
+            cop=(statistics.median(cop_x), statistics.median(cop_y)),
+            samples=len(weights),
+        )
 
     # -- Sync wrappers ------------------------------------------------------
 
@@ -172,8 +190,11 @@ class Board:
             loop.close()
 
     def weigh_sync(
-        self, samples: int = 200, threshold: float = 20.0, adjust: float = 0.0
-    ) -> float:
+        self,
+        samples: int = WeighResult.SAMPLES,
+        threshold: float = 20.0,
+        adjust: float = 0.0,
+    ) -> WeighResult:
         """Synchronous wrapper around :meth:`weigh`."""
         return asyncio.get_event_loop().run_until_complete(
             self.weigh(samples=samples, threshold=threshold, adjust=adjust)

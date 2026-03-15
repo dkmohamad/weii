@@ -5,6 +5,7 @@ from weii.types import (
     BoardReading,
     ButtonPress,
     SensorReading,
+    WeighResult,
 )
 
 __all__ = [
@@ -14,4 +15,5 @@ __all__ = [
     "BoardReading",
     "ButtonPress",
     "SensorReading",
+    "WeighResult",
 ]

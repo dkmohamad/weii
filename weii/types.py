@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Protocol, runtime_checkable
 
 __all__ = [
@@ -10,6 +10,7 @@ __all__ = [
     "BoardReading",
     "ButtonPress",
     "SensorReading",
+    "WeighResult",
 ]
 
 
@@ -38,6 +39,17 @@ class BoardReading:
     timestamp: float  # time.monotonic()
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class WeighResult:
+    """Summary of a weighing session."""
+
+    SAMPLES = 200
+
+    weight: float  # median kg
+    cop: tuple[float, float]  # median (x, y) normalised to [-1, 1]
+    samples: int  # number of readings collected
+
+
 # ---------------------------------------------------------------------------
 # Exceptions
 # ---------------------------------------------------------------------------
@@ -60,7 +72,15 @@ class BoardNotFound(Exception):
 class BoardReader(Protocol):
     async def read(self) -> BoardReading: ...
 
+    async def weigh(self) -> WeighResult: ...
+
     async def stream(self) -> AsyncIterator[BoardReading]: ...
+
+    def read_sync(self) -> BoardReading: ...
+
+    def weigh_sync(self) -> WeighResult: ...
+
+    def stream_sync(self) -> Iterator[BoardReading]: ...
 
     def close(self) -> None: ...
 

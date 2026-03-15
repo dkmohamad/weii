@@ -16,12 +16,12 @@ from __future__ import annotations
 
 import argparse
 import re
-import statistics
 import subprocess
 import sys
 import time
 
 from weii.board import Board, BoardNotFound
+from weii.types import WeighResult
 
 
 TERSE = False
@@ -39,7 +39,7 @@ def measure_weight(
     command: str,
     terse: bool,
     fake: bool = False,
-) -> float:
+) -> WeighResult:
     """Perform one weight measurement."""
     if disconnect_address and not re.match(
         r"^([0-9a-f]{2}[:]){5}([0-9a-f]{2})$", disconnect_address, re.IGNORECASE
@@ -47,7 +47,9 @@ def measure_weight(
         sys.exit("ERROR: Invalid device address to disconnect specified.")
 
     if fake:
-        final_weight = statistics.median([85.2] * 200) + adjust
+        result = WeighResult(
+            weight=85.2 + adjust, cop=(0.0, 0.0), samples=WeighResult.SAMPLES
+        )
     else:
         debug("Waiting for balance board...")
         while True:
@@ -61,14 +63,13 @@ def measure_weight(
 
         with board:
             debug("\aMeasurement started, please wait...")
-            final_weight = board.weigh_sync(
-                samples=200, threshold=minlimit, adjust=adjust
-            )
+            result = board.weigh_sync(threshold=minlimit, adjust=adjust)
 
     if terse:
-        debug(f"{final_weight:.1f}", force=True)
+        debug(f"{result.weight:.1f}", force=True)
     else:
-        debug(f"\aDone, weight: {final_weight:.1f}.")
+        x, y = result.cop
+        debug(f"\aDone, weight: {result.weight:.1f} kg, CoP: ({x:+.3f}, {y:+.3f}).")
 
     if disconnect_address:
         debug("Disconnecting...")
@@ -78,9 +79,9 @@ def measure_weight(
         )
 
     if command:
-        subprocess.run(command.replace("{weight}", f"{final_weight:.1f}"), shell=True)
+        subprocess.run(command.replace("{weight}", f"{result.weight:.1f}"), shell=True)
 
-    return final_weight
+    return result
 
 
 def cli() -> None:
