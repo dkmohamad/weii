@@ -67,6 +67,12 @@ weii --weight-only
 weii --minlimit 15
 ```
 
+**Use fake data for testing** — no board required:
+
+```bash
+weii --fake
+```
+
 ### Programmatic API
 
 Weii also provides a Python API for programmatic use:

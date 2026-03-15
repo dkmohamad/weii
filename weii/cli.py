@@ -12,17 +12,16 @@
 #
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+from __future__ import annotations
+
 import argparse
 import re
 import statistics
 import subprocess
 import sys
 import time
-from typing import List
-from typing import Optional
 
-import evdev
-from evdev import ecodes
+from weii.board import Board, BoardNotFound
 
 
 TERSE = False
@@ -33,94 +32,11 @@ def debug(message: str, force: bool = False) -> None:
         print(message)
 
 
-def get_board_device() -> Optional[evdev.InputDevice]:
-    """Return the Wii Balance Board device."""
-    devices = [
-        path
-        for path in evdev.list_devices()
-        if evdev.InputDevice(path).name == "Nintendo Wii Remote Balance Board"
-    ]
-    if not devices:
-        return None
-
-    board = evdev.InputDevice(
-        devices[0],
-    )
-    return board
-
-
-def get_raw_measurement(device: evdev.InputDevice) -> float:
-    """Read one measurement from the board."""
-    data = [None] * 4
-    while True:
-        event = device.read_one()
-        if event is None:
-            continue
-
-        # Measurements are in decigrams, so we convert them to kilograms here.
-        if event.code == ecodes.ABS_HAT1X:
-            # Top left.
-            data[0] = event.value / 100
-        elif event.code == ecodes.ABS_HAT0X:
-            # Top right.
-            data[1] = event.value / 100
-        elif event.code == ecodes.ABS_HAT0Y:
-            # Bottom left.
-            data[2] = event.value / 100
-        elif event.code == ecodes.ABS_HAT1Y:
-            # Bottom right.
-            data[3] = event.value / 100
-        elif event.code == ecodes.BTN_A:
-            sys.exit("ERROR: User pressed board button while measuring, aborting.")
-        elif event.code == ecodes.SYN_DROPPED:
-            pass
-        elif event.code == ecodes.SYN_REPORT and event.value == 3:
-            pass
-        elif event.code == ecodes.SYN_REPORT and event.value == 0:
-            if None in data:
-                # This measurement failed to read one of the sensors, try again.
-                data = [None] * 4
-                continue
-            else:
-                return sum(data)  # type: ignore
-        else:
-            debug(f"ERROR: Got unexpected event: {evdev.categorize(event)}")
-
-
-def read_data(device: evdev.InputDevice, samples: int, threshold: float) -> List[float]:
-    """
-    Read weight data from the board.
-
-    samples - The number of samples we ideally want to collect, if the user doesn't
-              cancel.
-    threshold - The weight (in kilos) to cross before starting to consider measurements
-                valid.
-    """
-    data: List[float] = []
-    while True:
-        measurement = get_raw_measurement(device)
-        if len(data) and measurement < threshold:
-            # The user stepped off the board.
-            debug("User stepped off.")
-            break
-        if len(data) == 0 and measurement < threshold:
-            # This measurement is too light and measurement hasn't yet started, ignore.
-            continue
-        data.append(measurement)
-        if len(data) == 1:
-            debug("\aMeasurement started, please wait...")
-        if len(data) > samples:
-            # We have enough samples now.
-            break
-    device.close()
-    return data
-
-
 def measure_weight(
     adjust: float,
     minlimit: float,
     disconnect_address: str,
-    command: Optional[str],
+    command: str,
     terse: bool,
     fake: bool = False,
 ) -> float:
@@ -130,21 +46,24 @@ def measure_weight(
     ):
         sys.exit("ERROR: Invalid device address to disconnect specified.")
 
-    debug("Waiting for balance board...")
-    while not fake:
-        board = get_board_device()
-        if board:
-            break
-        time.sleep(0.5)
-    debug("\aBalance board found, please step on.")
-
     if fake:
-        weight_data = [85.2] * 200
+        final_weight = statistics.median([85.2] * 200) + adjust
     else:
-        weight_data = read_data(board, 200, threshold=minlimit)
+        debug("Waiting for balance board...")
+        while True:
+            try:
+                board = Board.discover()
+                break
+            except BoardNotFound:
+                time.sleep(0.5)
 
-    final_weight = statistics.median(weight_data)
-    final_weight += adjust
+        debug("\aBalance board found, please step on.")
+
+        with board:
+            debug("\aMeasurement started, please wait...")
+            final_weight = board.weigh_sync(
+                samples=200, threshold=minlimit, adjust=adjust
+            )
 
     if terse:
         debug(f"{final_weight:.1f}", force=True)
@@ -164,7 +83,7 @@ def measure_weight(
     return final_weight
 
 
-def cli():
+def cli() -> None:
     parser = argparse.ArgumentParser(
         description="Measure weight using a Wii Balance Board."
     )
@@ -206,6 +125,11 @@ def cli():
         action="store_true",
         help="only print the final weight",
     )
+    parser.add_argument(
+        "--fake",
+        action="store_true",
+        help="use fake data instead of a real board (for testing)",
+    )
 
     args = parser.parse_args()
 
@@ -219,6 +143,7 @@ def cli():
         args.disconnect_when_done,
         command=args.command,
         terse=args.weight_only,
+        fake=args.fake,
     )
 
 
