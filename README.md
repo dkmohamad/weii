@@ -13,16 +13,8 @@ The latest version is available at https://github.com/skorokithakis/weii.
 
 ## Installation
 
-Install using `pipx` (recommended):
-
 ```bash
 pipx install weii
-```
-
-Or with `pip`:
-
-```bash
-pip install weii
 ```
 
 ## Usage
@@ -74,6 +66,19 @@ weii --weight-only
 ```bash
 weii --minlimit 15
 ```
+
+## Development
+
+```bash
+git clone https://github.com/skorokithakis/weii.git
+cd weii
+python -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+pre-commit run -a --hook-stage manual
+```
+
+The pre-commit hooks check ruff (lint + format), mypy, and flag leftover TODOs.
 
 ## License
 
