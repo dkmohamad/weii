@@ -67,6 +67,44 @@ weii --weight-only
 weii --minlimit 15
 ```
 
+## How it works
+
+### Wire protocol
+
+The Wii Balance Board (Nintendo `RVL-WBC-01`) is a Bluetooth HID device containing four strain-gauge sensors — one per corner. Its extension controller ID is `0x0402`.
+
+The raw wire format (ref: [WiiBrew](https://wiibrew.org/wiki/Wii_Balance_Board)) consists of 11-byte extension reports containing:
+
+- 4 x `uint16` big-endian sensor values (order: TR, BR, TL, BL)
+- Temperature, reserved byte, and battery level
+- Calibration data at 0 kg, 17 kg, and 34 kg is stored on the device
+
+### evdev layer
+
+On Linux, the kernel [`hid-wiimote`](https://www.kernel.org/doc/html/latest/hid/hid-wiimote.html) driver parses the raw HID reports and exposes the board as a standard input device at `/dev/input/eventN`. Weii reads from this device using [`python-evdev`](https://python-evdev.readthedocs.io/). The mapping is:
+
+| evdev code    | Sensor position |
+|---------------|-----------------|
+| `ABS_HAT1X`  | Top left        |
+| `ABS_HAT0X`  | Top right       |
+| `ABS_HAT0Y`  | Bottom left     |
+| `ABS_HAT1Y`  | Bottom right    |
+
+- `BTN_A` — board button press
+- Values are in **decigrams** (divide by 100 to get kg)
+- `SYN_REPORT` with `value=0` marks a complete frame
+
+### Centre of pressure
+
+The centre of pressure (CoP) is derived from the four corner sensors as normalised Cartesian coordinates in the range `[-1, 1]`:
+
+```
+x = ((TR + BR) - (TL + BL)) / total    # +x = right
+y = ((TL + TR) - (BL + BR)) / total    # +y = forward
+```
+
+Wii Fit applies a temperature compensation formula to improve accuracy, but weii does not currently implement this.
+
 ## Development
 
 ```bash
