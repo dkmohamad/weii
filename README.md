@@ -67,6 +67,37 @@ weii --weight-only
 weii --minlimit 15
 ```
 
+### Programmatic API
+
+Weii also provides a Python API for programmatic use:
+
+```python
+from weii import Board
+
+with Board.discover() as board:
+    # Single weighing session (synchronous)
+    weight = board.weigh_sync()
+    print(f"Weight: {weight:.1f} kg")
+
+    # Stream individual readings (synchronous)
+    for reading in board.stream_sync():
+        print(f"Weight: {reading.total_weight:.1f} kg, CoP: {reading.cop}")
+```
+
+Async usage:
+
+```python
+import asyncio
+from weii import Board
+
+async def main():
+    with Board.discover() as board:
+        async for reading in board.stream():
+            print(f"{reading.total_weight:.1f} kg at ({reading.cop[0]:.2f}, {reading.cop[1]:.2f})")
+
+asyncio.run(main())
+```
+
 ## How it works
 
 ### Wire protocol
@@ -87,8 +118,8 @@ On Linux, the kernel [`hid-wiimote`](https://www.kernel.org/doc/html/latest/hid/
 |---------------|-----------------|
 | `ABS_HAT1X`  | Top left        |
 | `ABS_HAT0X`  | Top right       |
-| `ABS_HAT0Y`  | Bottom left     |
-| `ABS_HAT1Y`  | Bottom right    |
+| `ABS_HAT0Y`  | Bottom right    |
+| `ABS_HAT1Y`  | Bottom left     |
 
 - `BTN_A` — board button press
 - Values are in **decigrams** (divide by 100 to get kg)
