@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import statistics
 import time
 from collections import deque
@@ -19,6 +20,8 @@ from weii.types import (
 )
 
 __all__ = ["Board"]
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -74,7 +77,7 @@ class Board:
 
     def __init__(self, device: evdev.InputDevice) -> None:
         self._device = device
-        self._opened = False
+        self._opened = False  # NOTE: not thread-safe, see #9
 
     # -- Discovery ----------------------------------------------------------
 
@@ -113,6 +116,9 @@ class Board:
 
         Raises :class:`ButtonPress` if ``BTN_A`` is pressed.
         """
+        if not self._opened:
+            raise RuntimeError("Board is not open — use as a context manager or call __enter__()")
+
         raw: dict[str, float] = {}
         async for event in self._device.async_read_loop():
             if event.code in _SENSOR_MAP:
@@ -123,8 +129,13 @@ class Board:
                 if len(raw) == 4:
                     return _build_reading(raw)
                 raw.clear()
+            elif event.type in (ecodes.EV_ABS, ecodes.EV_KEY):
+                raise AssertionError(f"Unhandled event code: {event.code} (type={event.type})")
+            else:
+                logger.warning("Ignoring unknown event: type=%s code=%s value=%s", event.type, event.code, event.value)
 
-        raise ButtonPress  # pragma: no cover — device closed
+        # TODO: device closed/disconnected should not raise ButtonPress — see #10
+        raise ButtonPress
 
     async def stream(self) -> AsyncIterator[BoardReading]:
         """Yield readings continuously.  Stops on button press."""
@@ -154,6 +165,8 @@ class Board:
         if max_reads is None:
             max_reads = samples * 5
 
+        # deque with maxlen acts as a sliding window, auto-evicting the oldest
+        # reading once full so we always assess the most recent `samples` readings.
         buf: deque[BoardReading] = deque(maxlen=samples)
         total_reads = 0
         iqr = 0.0
